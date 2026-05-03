@@ -150,6 +150,11 @@ func handlePairSuccess(ctx context.Context, evt *events.PairSuccess) {
 	}
 	primaryDB, secondaryDB := getStoreContainers()
 	syncKeysDevice(ctx, primaryDB, secondaryDB)
+	forwardConnectionEvent(ctx, "connection.paired", map[string]any{
+		"jid":           evt.ID.String(),
+		"business_name": evt.BusinessName,
+		"platform":      evt.Platform,
+	})
 }
 
 func handleLoggedOut(ctx context.Context, instance *DeviceInstance, chatStorageRepo domainChatStorage.IChatStorageRepository) {
@@ -175,9 +180,11 @@ func handleLoggedOut(ctx context.Context, instance *DeviceInstance, chatStorageR
 		Message: "Remote logout cleanup completed - device removed from server",
 		Result:  map[string]string{"device_id": deviceID},
 	}
+
+	forwardConnectionEvent(ctx, EventTypeConnectionLoggedOut, map[string]any{})
 }
 
-func handleConnectionEvents(_ context.Context, client *whatsmeow.Client, instance *DeviceInstance) {
+func handleConnectionEvents(ctx context.Context, client *whatsmeow.Client, instance *DeviceInstance) {
 	if client == nil {
 		return
 	}
@@ -201,6 +208,17 @@ func handleConnectionEvents(_ context.Context, client *whatsmeow.Client, instanc
 			}
 		}
 	}
+	// Forward a connection.connected webhook so external consumers (e.g.
+	// Klosr's pairing reconciler) know the device socket is up. Done before
+	// the pushname-empty early-return so freshly-paired devices that haven't
+	// synced their pushname yet still emit the event.
+	if instance != nil {
+		forwardConnectionEvent(ctx, EventTypeConnectionConnected, map[string]any{
+			"jid":          instance.JID(),
+			"display_name": instance.DisplayName(),
+		})
+	}
+
 	if len(client.Store.PushName) == 0 {
 		return
 	}
